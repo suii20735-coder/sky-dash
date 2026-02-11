@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sky Dash – Improved Version</title>
+<style>
+html, body {
+  margin:0;
+  padding:0;
+  overflow:hidden;
+  background:#0b1020;
+  font-family: Arial, Helvetica, sans-serif;
+  touch-action: none;
+}
+canvas { display:block; }
+#ui {
+  position: fixed;
+  top: 10px;
+  width: 100%;
+  text-align: center;
+  color: white;
+  font-weight: 900;
+  font-size: 28px;
+}
+</style>
+</head>
+<body>
+
+<div id="ui">0</div>
+<canvas id="c"></canvas>
+
+<script>
+// ===== CANVAS =====
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+let W,H;
+function resize(){ W=canvas.width=innerWidth; H=canvas.height=innerHeight; }
+resize();
+window.addEventListener("resize", resize);
+
+// ===== AUDIO =====
+let audioCtx;
+function getAudio(){ if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); return audioCtx; }
+function sfx(freq=440, dur=0.12, vol=0.03, type='sine'){
+  try{
+    const a = getAudio();
+    const o = a.createOscillator();
+    const g = a.createGain();
+    o.type=type; o.frequency.value=freq;
+    o.connect(g); g.connect(a.destination);
+    const now = a.currentTime;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(vol, now+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now+dur);
+    o.start(now); o.stop(now+dur);
+  }catch(e){}
+}
+
+// ===== GAME STATE =====
+let player, velocity, pipes, stars, score, running=false;
+let gravity=0.55, lift=-7.5; // slightly higher jump
+let shield=0, shieldFlash=0;
+let frame=0;
+let trail=[];
+let themeIndex=0;
+
+// ===== BACKGROUND THEMES =====
+const themes = [
+  ['#0b1020','#1e293b'],
+  ['#1a1020','#3b1e29'],
+  ['#10201a','#1e3b29'],
+  ['#201a10','#3b291e']
+];
+
+// ===== INIT =====
+function init(){
+  player={x:W*0.25,y:H/2,r:14};
+  velocity=0;
+  pipes=[];
+  score=0;
+  shield=0;
+  shieldFlash=0;
+  frame=0;
+  trail=[];
+  themeIndex=0;
+
+  stars = Array.from({length:80},()=>({x:Math.random()*W, y:Math.random()*H, s:Math.random()*2}));
+}
+
+// ===== INPUT =====
+function flap(){ 
+  if(!running) return; 
+  velocity = Math.min(velocity, lift);
+  sfx(600,0.1,0.03,'sine');
+}
+
+canvas.addEventListener("touchstart", e=>{ e.preventDefault(); flap(); }, {passive:false});
+canvas.addEventListener("mousedown", flap);
+document.addEventListener("keydown", e=>{ if(e.code==="Space") flap(); });
+
+// ===== PIPES =====
+function spawnPipe(){
+  const baseGap = 160; // slightly bigger gap for easier passage
+  const gap = baseGap - Math.min(Math.floor(frame/1000)*5,40);
+  const top = Math.random()*(H-gap-150)+75;
+  pipes.push({
+    x: W,
+    w: 60,
+    top: top,
+    bottom: top+gap,
+    passed: false,
+    power: Math.random()<0.08,
+    collected: false
+  });
+}
+
+// ===== UPDATE =====
+function update(){
+  frame++;
+  if(frame % 100 === 0) spawnPipe();
+
+  velocity += gravity;
+  player.y += velocity;
+
+  trail.push({x:player.x, y:player.y});
+  if(trail.length>14) trail.shift();
+
+  pipes.forEach(p=>{
+    const speed = 2.5 + Math.min(score*0.02,2);
+    p.x -= speed;
+
+    // score
+    if(!p.passed && p.x+p.w<player.x){
+      score++;
+      p.passed=true;
+      if(score % 30 === 0){
+        themeIndex=(themeIndex+1)%themes.length;
+        sfx(300,0.2,0.04,'square');
+        shieldFlash=6;
+      }
+    }
+
+    // pipe collision
+    if(player.x+player.r>p.x && player.x-player.r<p.x+p.w &&
+       (player.y-player.r<p.top || player.y+player.r>p.bottom)){
+      if(shield<=0) running=false;
+      else{ shieldFlash=12; shield=0; velocity=0; sfx(300,0.2,0.05,'square'); }
+    }
+
+    // shield collection
+    if(p.power && !p.collected){
+      const px=p.x+p.w/2, py=(p.top+p.bottom)/2;
+      if(Math.hypot(player.x-px,player.y-py)<25){
+        shield=600; // slightly longer duration
+        p.collected=true;
+        sfx(520,0.2,0.05,'sine');
+      }
+    }
+  });
+
+  shield=Math.max(0,shield-1);
+  pipes = pipes.filter(p=>p.x+p.w>0);
+
+  if(player.y-player.r<0 || player.y+player.r>H) running=false;
+}
+
+// ===== DRAW =====
+function drawBackground(){
+  const grad=ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0,themes[themeIndex][0]);
+  grad.addColorStop(1,themes[themeIndex][1]);
+  ctx.fillStyle=grad;
+  ctx.fillRect(0,0,W,H);
+
+  ctx.fillStyle="white";
+  stars.forEach(s=>{
+    s.x -= s.s*0.3;
+    if(s.x<0) s.x=W;
+    ctx.fillRect(s.x,s.y,s.s,s.s);
+  });
+}
+
+function drawTrail(){
+  for(let i=0;i<trail.length;i++){
+    const t=trail[i];
+    const a=i/trail.length;
+    ctx.beginPath();
+    ctx.arc(t.x,t.y,player.r*(0.6+a*0.4),0,Math.PI*2);
+    ctx.fillStyle=`rgba(56,189,248,${a*0.35})`;
+    ctx.fill();
+  }
+}
+
+function drawPlayer(){
+  ctx.beginPath();
+  ctx.arc(player.x,player.y,player.r,0,Math.PI*2);
+  ctx.fillStyle=shield>0?"#a78bfa":"#38bdf8";
+  ctx.fill();
+
+  if(shieldFlash>0){
+    ctx.beginPath();
+    ctx.arc(player.x,player.y,player.r+10,0,Math.PI*2);
+    ctx.strokeStyle='rgba(255,255,255,0.8)';
+    ctx.lineWidth=3;
+    ctx.stroke();
+    shieldFlash--;
+  }
+}
+
+function drawPipes(){
+  pipes.forEach(p=>{
+    ctx.fillStyle="#9ca3af";
+    ctx.fillRect(p.x,0,p.w,p.top);
+    ctx.fillRect(p.x,p.bottom,p.w,H-p.bottom);
+
+    if(p.power && !p.collected){
+      ctx.font="24px Arial";
+      ctx.textAlign="center";
+      ctx.fillText("🛡️", p.x+p.w/2, (p.top+p.bottom)/2);
+    }
+  });
+}
+
+// ===== LOOP =====
+function loop(){
+  ctx.clearRect(0,0,W,H);
+  if(!running){
+    ctx.fillStyle="white";
+    ctx.font="40px Arial";
+    ctx.textAlign="center";
+    ctx.fillText("Tap to Start", W/2, H/2);
+    return;
+  }
+  drawBackground();
+  update();
+  drawPipes();
+  drawTrail();
+  drawPlayer();
+  document.getElementById("ui").innerText = score;
+  requestAnimationFrame(loop);
+}
+
+// ===== START GAME =====
+canvas.addEventListener("click", ()=>{
+  if(!running){
+    init();
+    running=true;
+    requestAnimationFrame(loop);
+  }
+});
+
+loop();
+</script>
+</body>
+</html>
